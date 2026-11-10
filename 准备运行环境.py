@@ -101,6 +101,14 @@ def prep_vlc():
     if os.path.exists(dll):
         say("[OK] VLC 已存在")
         return True
+    # 本机已装 64 位 VLC → 直接复制为便携版（最稳，不用下载）
+    for src in (r"C:\Program Files\VideoLAN\VLC", r"C:\Program Files (x86)\VideoLAN\VLC"):
+        if os.path.exists(os.path.join(src, "libvlc.dll")):
+            say("[复制] 检测到本机已装 VLC，直接做成便携版 ← %s" % src)
+            shutil.rmtree(os.path.join(RT, "vlc"), ignore_errors=True)
+            shutil.copytree(src, os.path.join(RT, "vlc"))
+            say("[OK] VLC → %s" % os.path.join(RT, "vlc"))
+            return os.path.exists(dll)
     os.makedirs(TMP, exist_ok=True)
     zp = os.path.join(TMP, "vlc.zip")
     ok = try_urls(VLC_URLS, zp, "VLC")

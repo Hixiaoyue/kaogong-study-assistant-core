@@ -17,7 +17,7 @@ NAME = "考公学习助手"
 DIST = os.path.join(BASE, "dist", NAME)
 
 # 需要跟着 exe 走的东西：只带软件运行必需，不带个人数据与课程内容
-COPY_FILES = ["plan.json", "quiz.json"]
+COPY_FILES = ["plan.json", "quiz.json", "quiz_hn.json"]
 COPY_DIRS = [("运行库", "运行库"), (os.path.join("缓存", "whisper"), os.path.join("缓存", "whisper"))]
 SKIP_IN_DIRS = {"__pycache__", "90-图片", "_logs"}
 
