@@ -16,12 +16,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 NAME = "考公学习助手"
 DIST = os.path.join(BASE, "dist", NAME)
 
-# 需要跟着 exe 走的数据（相对 BASE）
-COPY_FILES = ["plan.json", "course_index.json", "data.json", "lecture_meta.json",
-              "knowledge.json", "quiz.json", "quiz_hn.json", "advice.json",
-              "note_lib.py", "准备运行环境.py"]
-COPY_DIRS = [("转写", "转写"), ("资料", "资料"),
-             ("运行库", "运行库"), (os.path.join("缓存", "whisper"), os.path.join("缓存", "whisper"))]
+# 需要跟着 exe 走的东西：只带软件运行必需，不带个人数据与课程内容
+COPY_FILES = ["plan.json", "quiz.json"]
+COPY_DIRS = [("运行库", "运行库"), (os.path.join("缓存", "whisper"), os.path.join("缓存", "whisper"))]
 SKIP_IN_DIRS = {"__pycache__", "90-图片", "_logs"}
 
 
