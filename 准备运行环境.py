@@ -26,8 +26,9 @@ FFMPEG_URLS = [
     "ffmpeg-master-latest-win64-gpl.zip",
 ]
 VLC_URLS = [
-    "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
     "https://mirrors.tuna.tsinghua.edu.cn/videolan-ftp/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
+    "https://ftp.halifax.rwth-aachen.de/videolan-ftp/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
+    "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
 ]
 MODEL_BASE = "https://hf-mirror.com/Systran/faster-whisper-small/resolve/main/"
 MODEL_FILES = ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"]
@@ -102,7 +103,14 @@ def prep_vlc():
         return True
     os.makedirs(TMP, exist_ok=True)
     zp = os.path.join(TMP, "vlc.zip")
-    if not try_urls(VLC_URLS, zp, "VLC"):
+    ok = try_urls(VLC_URLS, zp, "VLC")
+    if ok:
+        with open(zp, "rb") as f:
+            magic = f.read(2)
+        if magic != b"PK":  # 有的站点返回 HTML 跳转页而不是 zip
+            say("  下载到的不是 zip 包（可能被劫持成网页），换源重试")
+            ok = ""
+    if not ok:
         say("[FAIL] VLC 下载失败，请手动安装 64 位 VLC（https://www.videolan.org/vlc/）")
         return False
     say("[解压] VLC")

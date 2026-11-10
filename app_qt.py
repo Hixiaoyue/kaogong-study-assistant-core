@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
-    QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTextBrowser, QToolBar,
+    QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QToolBar,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -349,7 +349,7 @@ class Store:
                      ("courses", {}), ("notes", {}), ("settings", {}), ("progress", {}),
                      ("combo", 0), ("combo_best", 0), ("chests", {}), ("imports", []),
                      ("review", {}), ("week_checks", {}), ("badges", {}),
-                     ("sessions", []), ("lecture_quiz", {})):
+                     ("sessions", []), ("lecture_quiz", {}), ("exams", [])):
             d.setdefault(k, v)
         d.setdefault("stats", {"answered": 0, "correct": 0})
         d["stats"].setdefault("daily", {})
@@ -1432,6 +1432,38 @@ class MainWindow(QMainWindow):
         self.autosave.timeout.connect(self._autosave_note)
         self.autosave.start()
         QTimer.singleShot(1800, self._maybe_wrong_push)
+        QTimer.singleShot(2600, self._check_overdue)
+
+    def _check_overdue(self):
+        """启动后检查：有逾期未完成的导入任务时，主动提示顺延重排。"""
+        st = self.store.data.setdefault("settings", {})
+        today = date.today()
+        if st.get("overdue_mute") == today.isoformat():
+            return
+        overdue = [m for m in self.store.data.get("imports", [])
+                   if m.get("status") != "done"
+                   and m.get("plan_date") and m["plan_date"] < today.isoformat()]
+        if not overdue:
+            return
+        first = min(m["plan_date"] for m in overdue)
+        days = (today - date.fromisoformat(first)).days + 1
+        box = QMessageBox(self)
+        box.setWindowTitle("计划落后提醒")
+        box.setIcon(QMessageBox.Information)
+        box.setText(f"有 {len(overdue)} 项任务逾期未做，最早可追溯到 {days} 天前。\n"
+                    "要把所有未完成的任务从今天起按每日时长重新排开吗？")
+        btn_re = box.addButton("顺延重排（推荐）", QMessageBox.AcceptRole)
+        box.addButton("保持原计划，今天补做", QMessageBox.RejectRole)
+        btn_mute = box.addButton("今天不再提示", QMessageBox.DestructiveRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_re:
+            self.store.replan_imports(save=True)
+            self.refresh_imports()
+            self._toast("已把未完成任务从今天起顺延重排", 4000)
+        elif clicked is btn_mute:
+            st["overdue_mute"] = today.isoformat()
+            self.store.save()
 
     # ---------- 工具栏 ----------
     def _build_toolbar(self):
@@ -1742,6 +1774,101 @@ class MainWindow(QMainWindow):
         note.setWordWrap(True)
         lay.addWidget(note)
 
+        # 10.5 模拟考（全真周本 + 混版组卷 + 打印）
+        self.dock_exam, lay = self._mkdock("dockExam", "🧪 模拟考")
+        ex_tabs = QTabWidget()
+        lay.addWidget(ex_tabs, 1)
+
+        # --- Tab 1 全真模拟考 ---
+        t1 = QWidget()
+        f1 = QVBoxLayout(t1)
+        f1.setContentsMargins(6, 8, 6, 6)
+        f1.setSpacing(8)
+        f1.addWidget(self._mklabel("整套真题 · 限时作答（周本）", "h2"))
+        row = QHBoxLayout()
+        row.addWidget(self._mklabel("年份", "muted"))
+        self.cb_exam_year = QComboBox()
+        row.addWidget(self.cb_exam_year)
+        row.addWidget(self._mklabel("时长", "muted"))
+        self.sp_exam_min = QSpinBox()
+        self.sp_exam_min.setRange(30, 300)
+        self.sp_exam_min.setValue(120)
+        self.sp_exam_min.setSuffix(" 分钟")
+        row.addWidget(self.sp_exam_min)
+        row.addStretch(1)
+        f1.addLayout(row)
+        row = QHBoxLayout()
+        for text, slot, cls in (("📝 开始全真模考", self._start_full_exam, "primary"),
+                                ("🖨️ 导出打印卷", self._print_full_exam, "")):
+            b = QPushButton(text)
+            if cls:
+                b.setProperty("class", cls)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch(1)
+        f1.addLayout(row)
+        tip = QLabel("全真模式：该年整套题按模块排好，倒计时自动收卷，交卷后按模块给正确率和耗时。\n"
+                     "「导出打印卷」生成 HTML（试卷＋答题卡＋答案解析），用浏览器打开后 Ctrl+P 打印，可线下纸笔模拟。")
+        tip.setProperty("class", "faint")
+        tip.setWordWrap(True)
+        f1.addWidget(tip)
+        f1.addStretch(1)
+        ex_tabs.addTab(t1, "全真模拟考")
+
+        # --- Tab 2 混版组卷 ---
+        t2 = QWidget()
+        f2 = QVBoxLayout(t2)
+        f2.setContentsMargins(6, 8, 6, 6)
+        f2.setSpacing(8)
+        f2.addWidget(self._mklabel("同题型跨年份混抽", "h2"))
+        row = QHBoxLayout()
+        row.addWidget(self._mklabel("题型模块", "muted"))
+        self.cb_mix_mod = QComboBox()
+        row.addWidget(self.cb_mix_mod)
+        row.addWidget(self._mklabel("每年抽", "muted"))
+        self.sp_mix_per = QSpinBox()
+        self.sp_mix_per.setRange(0, 20)
+        self.sp_mix_per.setValue(2)
+        self.sp_mix_per.setSuffix(" 题")
+        row.addWidget(self.sp_mix_per)
+        b = QPushButton("应用到所有年份")
+        b.setProperty("class", "mini")
+        b.clicked.connect(self._mix_apply_per)
+        row.addWidget(b)
+        row.addStretch(1)
+        f2.addLayout(row)
+        self.mix_year_spins = {}
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        self._mix_grid = grid
+        f2.addLayout(grid)
+        self.lbl_mix_preview = QLabel("")
+        self.lbl_mix_preview.setProperty("class", "muted")
+        self.lbl_mix_preview.setWordWrap(True)
+        f2.addWidget(self.lbl_mix_preview)
+        row = QHBoxLayout()
+        for text, slot, cls in (("📝 生成并在网页作答", self._start_mixed_exam, "primary"),
+                                ("🖨️ 生成并导出打印", self._print_mixed_exam, "")):
+            b = QPushButton(text)
+            if cls:
+                b.setProperty("class", cls)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch(1)
+        f2.addLayout(row)
+        tip = QLabel("混版卷：同一个题型从不同年份里抽题（比如 12 年 2 题、13 年 3 题…），"
+                     "打破整卷顺序，专治「背题号」。生成后同样可在线限时或打印。")
+        tip.setProperty("class", "faint")
+        tip.setWordWrap(True)
+        f2.addWidget(tip)
+        f2.addStretch(1)
+        ex_tabs.addTab(t2, "混版组卷")
+
+        lay.addWidget(self._mklabel("模考记录", "h2"))
+        self.list_exams = QListWidget()
+        self.list_exams.setMaximumHeight(120)
+        lay.addWidget(self.list_exams)
+
         # 11 闯关地图
         self.dock_levels, lay = self._mkdock("dockLevels", "🗺️ 闯关地图")
         lsplit = QSplitter(Qt.Horizontal)
@@ -2037,7 +2164,7 @@ class MainWindow(QMainWindow):
 
         for d in (self.dock_card, self.dock_tasks, self.dock_imports, self.dock_review,
                   self.dock_video, self.dock_trans, self.dock_notes, self.dock_points,
-                  self.dock_quiz, self.dock_real, self.dock_levels, self.dock_courses,
+                  self.dock_quiz, self.dock_real, self.dock_exam, self.dock_levels, self.dock_courses,
                   self.dock_noteslib, self.dock_cal, self.dock_prog, self.dock_route,
                   self.dock_settings):
             d.setFeatures(QDockWidget.DockWidgetMovable |
@@ -2070,7 +2197,8 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.dock_quiz)
         self.tabifyDockWidget(self.dock_quiz, self.dock_levels)
         self.tabifyDockWidget(self.dock_levels, self.dock_real)
-        self.tabifyDockWidget(self.dock_real, self.dock_noteslib)
+        self.tabifyDockWidget(self.dock_real, self.dock_exam)
+        self.tabifyDockWidget(self.dock_exam, self.dock_noteslib)
         self.tabifyDockWidget(self.dock_noteslib, self.dock_courses)
         self.dock_quiz.raise_()
         # 记录区：左下标签组
@@ -2138,6 +2266,7 @@ class MainWindow(QMainWindow):
         self.refresh_review()
         self.refresh_quiz()
         self.refresh_real()
+        self.refresh_exam_ui()
         self.refresh_levels()
         self.refresh_courses()
         self.refresh_calendar()
@@ -2789,6 +2918,161 @@ class MainWindow(QMainWindow):
         modname = "整卷随机" if mod == "mix" else self.store.module_name(mod)
         title = f"{modname} · 真题 {n} 题（{year}）"
         QuizDialog(self, self.store, picked, title, self._on_free_finish, source="历年真题").exec()
+
+    # ================= 模拟考（全真 + 混版 + 打印） =================
+    def refresh_exam_ui(self):
+        hn = self.store.hn
+        if not hn:
+            self.cb_exam_year.clear()
+            self.cb_exam_year.addItem("（缺少 quiz_hn.json）")
+            return
+        import exam as _exam
+        qs = hn["questions"]
+        years = sorted({str(q.get("year")) for q in qs if q.get("year")}, reverse=True)
+        # 全真：年份下拉
+        cur = self.cb_exam_year.currentText()
+        self.cb_exam_year.blockSignals(True)
+        self.cb_exam_year.clear()
+        self.cb_exam_year.addItems(years)
+        if cur in years:
+            self.cb_exam_year.setCurrentText(cur)
+        self.cb_exam_year.blockSignals(False)
+        # 混版：模块下拉 + 年份×抽取数
+        mods = _exam.MOD_NAMES
+        if self.cb_mix_mod.count() == 0:
+            self.cb_mix_mod.addItem("全部模块", "")
+            for k in _exam.MOD_ORDER:
+                self.cb_mix_mod.addItem(mods[k], k)
+        if not self.mix_year_spins:
+            for i, y in enumerate(years):
+                lab = self._mklabel(f"{y} 年", "muted")
+                sp = QSpinBox()
+                sp.setRange(0, 20)
+                sp.setValue(2)
+                sp.setSuffix(" 题")
+                sp.valueChanged.connect(self._mix_preview)
+                self._mix_grid.addWidget(lab, i // 3, (i % 3) * 2)
+                self._mix_grid.addWidget(sp, i // 3, (i % 3) * 2 + 1)
+                self.mix_year_spins[y] = sp
+        self._mix_preview()
+        self.refresh_exam_history()
+
+    def refresh_exam_history(self):
+        self.list_exams.clear()
+        for rec in reversed((self.store.data.get("exams") or [])[-30:]):
+            pct = 100.0 * rec["correct"] / max(1, rec["total"])
+            worst = ""
+            if rec.get("modules"):
+                w = min(rec["modules"].items(),
+                        key=lambda kv: kv[1]["correct"] / max(1, kv[1]["total"]))
+                worst = f"　最弱：{w[0]} {w[1]['correct']}/{w[1]['total']}"
+            auto = "（自动收卷）" if rec.get("auto") else ""
+            self.list_exams.addItem(
+                f"{rec['ts']}{auto}　{rec.get('kind', '全真')}　{rec['correct']}/{rec['total']}"
+                f"（{pct:.0f}%）　用时 {rec.get('minutes_used', 0):.0f} 分钟{worst}")
+
+    def _exam_module(self):
+        import exam as _exam
+        return _exam
+
+    def _full_paper(self):
+        hn = self.store.hn
+        if not hn:
+            QMessageBox.information(self, "没有真题", "缺少 quiz_hn.json。")
+            return None, ""
+        year = self.cb_exam_year.currentText()
+        qs = self._exam_module().build_full_paper(hn["questions"], year)
+        if not qs:
+            QMessageBox.information(self, "没有题目", f"{year} 年没有可用题目。")
+            return None, ""
+        return qs, year
+
+    def _start_full_exam(self):
+        qs, year = self._full_paper()
+        if not qs:
+            return
+        mins = self.sp_exam_min.value()
+        ex = self._exam_module()
+        ex.MockExamDialog(self, qs, mins, f"全真模拟考 · {year} 年整套",
+                          on_finish=lambda rec: self._on_mock_finish(rec, "全真")).exec()
+
+    def _print_full_exam(self):
+        qs, year = self._full_paper()
+        if not qs:
+            return
+        self._export_paper(f"全真模拟卷 · {year} 年整套", qs, self.sp_exam_min.value())
+
+    def _mix_apply_per(self):
+        for sp in self.mix_year_spins.values():
+            sp.setValue(self.sp_mix_per.value())
+
+    def _mix_preview(self):
+        hn = self.store.hn
+        if not hn:
+            return
+        mod = self.cb_mix_mod.currentData() or ""
+        qs = hn["questions"]
+        parts = []
+        total = 0
+        for y, sp in self.mix_year_spins.items():
+            n = sp.value()
+            if not n:
+                continue
+            pool = [q for q in qs if str(q.get("year")) == y and (not mod or q.get("module") == mod)]
+            total += min(n, len(pool))
+            parts.append(f"{y}年 抽{n}（有{len(pool)}）")
+        self.lbl_mix_preview.setText("　".join(parts) + f"\n合计约 {total} 题")
+
+    def _mixed_paper(self):
+        hn = self.store.hn
+        if not hn:
+            QMessageBox.information(self, "没有真题", "缺少 quiz_hn.json。")
+            return None
+        mod = self.cb_mix_mod.currentData() or ""
+        plan = [(mod, y, sp.value()) for y, sp in self.mix_year_spins.items() if sp.value()]
+        qs = self._exam_module().build_mixed_paper(hn["questions"], plan)
+        if not qs:
+            QMessageBox.information(self, "没有题目", "按当前配置抽不到题，调整模块或年份数量。")
+            return None
+        return qs
+
+    def _start_mixed_exam(self):
+        qs = self._mixed_paper()
+        if not qs:
+            return
+        mins = max(10, round(len(qs) * 1.2))
+        modname = self.cb_mix_mod.currentText()
+        ex = self._exam_module()
+        ex.MockExamDialog(self, qs, mins, f"混版卷 · {modname}",
+                          on_finish=lambda rec: self._on_mock_finish(rec, f"混版·{modname}")).exec()
+
+    def _print_mixed_exam(self):
+        qs = self._mixed_paper()
+        if not qs:
+            return
+        mins = max(10, round(len(qs) * 1.2))
+        self._export_paper(f"混版卷 · {self.cb_mix_mod.currentText()}", qs, mins)
+
+    def _export_paper(self, title, questions, minutes):
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        safe = re.sub(r'[\\/:*?"<>|·]', "_", title)
+        path = os.path.join(os.path.expanduser("~/Desktop"), f"打印卷_{safe}_{ts}.html")
+        self._exam_module().export_print_html(path, title, questions, minutes)
+        if QMessageBox.question(
+                self, "已生成打印卷",
+                f"已导出：\n{path}\n\n试卷 → 答题卡 → 答案解析 三部分已分页。"
+                "现在用浏览器打开（Ctrl+P 即可打印）？") == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _on_mock_finish(self, rec, kind):
+        rec["kind"] = kind
+        self.store.data.setdefault("exams", []).append(rec)
+        self.store.add_xp(min(100, rec["correct"]))
+        self.store.save()
+        self.refresh_exam_history()
+        self.refresh_header()
+        self.check_badges()
+        self._toast(f"模考完成：{rec['correct']}/{rec['total']}，+{min(100, rec['correct'])} XP", 4000)
 
     # ================= 闯关 =================
     def _clear_layout(self, lay):

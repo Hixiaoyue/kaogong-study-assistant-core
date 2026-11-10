@@ -42,7 +42,7 @@ def build():
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
            "--windowed", "--onedir", "--name", NAME,
            "--hidden-import", "transcribe", "--hidden-import", "生成课程索引",
-           "--hidden-import", "note_lib",
+           "--hidden-import", "note_lib", "--hidden-import", "exam",
            "--exclude-module", "onnxruntime", "--exclude-module", "tensorflow",
            "--exclude-module", "PIL", "--exclude-module", "matplotlib",
            "--exclude-module", "torch", "--exclude-module", "pandas",
