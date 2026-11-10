@@ -49,6 +49,7 @@ def build():
            "--exclude-module", "onnxruntime", "--exclude-module", "tensorflow",
            "--exclude-module", "PIL", "--exclude-module", "matplotlib",
            "--exclude-module", "torch", "--exclude-module", "pandas",
+           "--exclude-module", "imageio_ffmpeg", "--exclude-module", "imageio",
            os.path.join(BASE, "app_qt.py")]
     say("[打包] " + " ".join(cmd[-4:]))
     return subprocess.call(cmd, cwd=BASE) == 0
