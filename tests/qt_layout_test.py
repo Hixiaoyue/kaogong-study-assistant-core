@@ -85,11 +85,17 @@ win.reset_layout()
 app.processEvents()
 check("重置布局恢复", win.dock_card.isVisible())
 
-# 9. 顶部功能图标按钮（播放/全屏/字幕…）存在
-tb = win.findChild(QToolBar, "mainToolBar")
-tips = [b.toolTip() for b in tb.findChildren(app_qt.QToolButton)]
-for t in ("播放 / 暂停", "全屏播放", "字幕开关", "记下当前句", "转写本讲", "打开模拟考"):
-    check("工具按钮 " + t, t in tips)
+# 9. 快捷操作栏：图标 + 文字，点一下执行
+tb = win.findChild(QToolBar, "actionToolBar")
+check("快捷操作栏存在", tb is not None)
+texts = [b.text() for b in tb.findChildren(app_qt.QToolButton)] if tb else []
+for t in ("播放 / 暂停", "全屏", "字幕", "记一句", "转写本讲", "模拟考", "今日学习", "复习"):
+    check("快捷按钮 " + t, any(t in x for x in texts), texts)
+
+# 10. 左侧面板条每个按钮都有文字名
+names = [b.text() for b in win._panel_btns]
+check("面板条都有文字", all(names) and len(names) == 18, names)
+check("面板条含关键面板", {"今日学习", "学习台", "刷题中心", "设置"} <= set(names), names)
 
 io.open(data_path, "w", encoding="utf-8").write(backup)
 print("----")

@@ -51,7 +51,7 @@ QUIZ_FILE = os.path.join(BASE, "quiz.json")
 HN_FILE = os.path.join(BASE, "quiz_hn.json")
 OCR_FILE = os.path.join(BASE, "资料", "题库", "ocr_questions.json")
 ADVICE_FILE = os.path.join(BASE, "advice.json")
-LAYOUT_VER = 3
+LAYOUT_VER = 4
 
 RANKS = [
     (0, "备考新兵"), (300, "行测学徒"), (700, "刷题工兵"), (1200, "错题猎人"),
@@ -213,13 +213,18 @@ QToolBar QLabel { background: transparent; }
 QToolBar QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px;
     padding: 6px 10px; color: $muted; }
 QToolBar QToolButton:hover { background: $hover; color: $text; border-color: $line; }
-QToolBar QToolButton[class="icon"] { padding: 0px; font-size: 14pt; }
 
-QToolBar#PanelBar { background: $tb; border-right: 1px solid $line; padding: 6px 3px; spacing: 2px; }
-QToolBar#PanelBar QToolButton { background: transparent; border: 1px solid transparent;
-    border-radius: 9px; padding: 0px; font-size: 15pt; color: $muted; }
-QToolBar#PanelBar QToolButton:hover { background: $hover; color: $text; border-color: $line; }
-QToolBar#PanelBar QToolButton:checked { background: $chipbg; border-color: $accent; color: $text; }
+QToolBar#actionToolBar { background: $bg2; border-bottom: 1px solid $line;
+    padding: 4px 8px; spacing: 4px; }
+QToolBar#actionToolBar QToolButton { padding: 4px 10px; border-radius: 7px;
+    font-size: 9.5pt; color: $muted; }
+QToolBar#actionToolBar QToolButton:hover { background: $hover; color: $text; border-color: $line; }
+
+QToolBar#PanelBar { background: $tb; border-right: 1px solid $line; padding: 6px 4px; spacing: 3px; }
+QToolBar#PanelBar QPushButton { text-align: left; padding: 2px 6px; border: 1px solid transparent;
+    border-radius: 7px; background: transparent; color: $muted; font-size: 9pt; }
+QToolBar#PanelBar QPushButton:hover { background: $hover; color: $text; border-color: $line; }
+QToolBar#PanelBar QPushButton:checked { background: $chipbg; border-color: $accent; color: $text; }
 QToolBar#PanelBar::separator { background: $line; height: 1px; margin: 5px 6px; }
 
 QDockWidget { color: $text; font-weight: 700; font-size: 10pt; }
@@ -1331,6 +1336,20 @@ def dock_btn_icon(kind, color, size=72):
     return QIcon(pm)
 
 
+def emoji_icon(ch, size=18):
+    """把 emoji 画成小图标，放到带文字的按钮前面。"""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.TextAntialiasing)
+    f = QFont("Segoe UI Emoji")
+    f.setPixelSize(max(10, int(size * 0.92)))
+    p.setFont(f)
+    p.drawText(pm.rect(), Qt.AlignCenter, ch)
+    p.end()
+    return QIcon(pm)
+
+
 class DockTitleBar(QWidget):
     """自绘面板标题栏：标题 + 「浮出/吸附」+「关闭」两个 26px 按钮。
 
@@ -1572,6 +1591,7 @@ class MainWindow(QMainWindow):
         self.setAnimated(True)
 
         self._build_toolbar()
+        self._build_action_bar()
         self._build_docks()
         self._default_layout()
         self._build_panel_bar()
@@ -1624,7 +1644,7 @@ class MainWindow(QMainWindow):
         tb.setObjectName("mainToolBar")
         tb.setMovable(False)
         tb.setFloatable(False)
-        self.addToolBar(tb)
+        self.addToolBar(Qt.TopToolBarArea, tb)
 
         t = QLabel("考公学习助手")
         t.setProperty("class", "h2")
@@ -1653,27 +1673,6 @@ class MainWindow(QMainWindow):
         self.pb_xp = QProgressBar()
         self.pb_xp.setFixedWidth(130)
         tb.addWidget(self.pb_xp)
-        tb.addSeparator()
-
-        # 一键功能：图标按钮，点一下就执行（PS 工具条式）
-        for emoji, tip, slot in (
-                ("▶", "播放 / 暂停", lambda: self.video.toggle()),
-                ("⛶", "全屏播放", lambda: self.video.toggle_fullscreen()),
-                ("💬", "字幕开关", self._toggle_subtitle_top),
-                ("✍️", "记下当前句", self.note_current_seg),
-                ("🎙", "转写本讲", self.transcribe_current),
-                ("🧪", "打开模拟考", lambda: self._raise_dock(self.dock_exam)),
-                ("🎯", "开始今天的学习", self.start_today),
-                ("🧠", "开始复习", self.start_review)):
-            b = QToolButton()
-            b.setText(emoji)
-            b.setToolTip(tip)
-            b.setProperty("class", "icon")
-            b.setFixedSize(34, 30)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
-            b.clicked.connect(lambda _=False, s=slot: s())
-            tb.addWidget(b)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -1688,6 +1687,36 @@ class MainWindow(QMainWindow):
         self.btn_panels.setText("🧩 面板")
         self.btn_panels.setPopupMode(QToolButton.InstantPopup)
         tb.addWidget(self.btn_panels)
+
+    # ---------- 快捷操作栏（图标 + 文字，点一下就执行） ----------
+    def _build_action_bar(self):
+        bar = QToolBar("快捷操作", self)
+        bar.setObjectName("actionToolBar")
+        bar.setMovable(False)
+        bar.setFloatable(False)
+        bar.setAllowedAreas(Qt.TopToolBarArea)
+        bar.setMinimumHeight(40)
+        self.addToolBarBreak(Qt.TopToolBarArea)
+        self.addToolBar(Qt.TopToolBarArea, bar)
+        for emoji, label, tip, slot in (
+                ("▶", "播放 / 暂停", "播放或暂停当前视频", lambda: self.video.toggle()),
+                ("⛶", "全屏", "全屏播放，按 Esc 或双击画面退出", lambda: self.video.toggle_fullscreen()),
+                ("💬", "字幕", "打开 / 关闭视频里的字幕", self._toggle_subtitle_top),
+                ("✍️", "记一句", "把当前这句字幕记进笔记", self.note_current_seg),
+                ("🎙", "转写本讲", "语音识别生成这一讲的字幕", self.transcribe_current),
+                ("🧪", "模拟考", "全真模拟考 / 混版组卷 / 打印", lambda: self._raise_dock(self.dock_exam)),
+                ("🎯", "今日学习", "打开今天安排的这一讲", self.start_today),
+                ("🧠", "复习", "开始艾宾浩斯复习", self.start_review)):
+            b = QToolButton()
+            b.setText(f"{emoji} {label}")
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda _=False, s=slot: s())
+            bar.addWidget(b)
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(sp)
 
     def _build_panels_menu(self):
         m = QMenu(self)
@@ -1705,14 +1734,14 @@ class MainWindow(QMainWindow):
         m.addAction(act)
         self.btn_panels.setMenu(m)
 
-    # ---------- 面板切换条（PS 左侧工具条式） ----------
+    # ---------- 面板切换条（PS 左侧工具条式，带文字） ----------
     def _build_panel_bar(self):
         bar = QToolBar("面板切换", self)
         bar.setObjectName("PanelBar")
         bar.setOrientation(Qt.Vertical)
         bar.setMovable(False)
         bar.setFloatable(False)
-        bar.setFixedWidth(44)
+        bar.setFixedWidth(104)
         self.addToolBar(Qt.LeftToolBarArea, bar)
         self._panel_btns = []
         sep_after = {3, 7, 13}   # 左列 / 中列 / 右列 之后各断一次
@@ -1721,12 +1750,14 @@ class MainWindow(QMainWindow):
             parts = title.split(" ", 1)
             emoji = parts[0]
             name = parts[1] if len(parts) > 1 else title
-            b = QToolButton(bar)
-            b.setText(emoji)
-            b.setToolTip(f"{name}（点击显示 / 收起）")
+            b = QPushButton(name)
+            b.setIcon(emoji_icon(emoji))
+            b.setIconSize(QSize(18, 18))
+            b.setProperty("class", "panel")
             b.setCheckable(True)
             b.setChecked(not d.isHidden())
-            b.setFixedSize(36, 34)
+            b.setFixedHeight(32)
+            b.setToolTip(f"{name}（点击显示 / 收起）")
             b.setCursor(Qt.PointingHandCursor)
             b.setFocusPolicy(Qt.NoFocus)
             b.clicked.connect(lambda checked=False, dd=d: self._toggle_dock(dd, checked))
@@ -1736,10 +1767,10 @@ class MainWindow(QMainWindow):
             if i in sep_after:
                 bar.addSeparator()
         bar.addSeparator()
-        b = QToolButton(bar)
-        b.setText("⟲")
-        b.setToolTip("重置为默认布局")
-        b.setFixedSize(36, 34)
+        b = QPushButton("⟲ 重置布局")
+        b.setProperty("class", "panel")
+        b.setFixedHeight(32)
+        b.setToolTip("恢复默认的面板排布")
         b.setCursor(Qt.PointingHandCursor)
         b.setFocusPolicy(Qt.NoFocus)
         b.clicked.connect(self.reset_layout)
@@ -1995,14 +2026,15 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._mklabel("错题本", "h2"))
         wrow = QGridLayout()
         wrow.setSpacing(6)
-        for text, slot, cls in (
-                ("重做错题", self.review_wrong, "primary"),
-                ("艾宾浩斯复习", self.start_review, "ghost"),
-                ("掌握度热力图", self.toggle_heatmap, "ghost"),
-                ("看真题精析", self.wrong_link_notes, "ghost"),
-                ("清空", self.clear_wrong, "mini")):
-            b = QPushButton(text)
+        for short, tip, slot, cls in (
+                ("重做", "把错题本里的题再做一遍", self.review_wrong, "primary"),
+                ("艾宾浩斯", "按记忆曲线复习到期的题", self.start_review, "ghost"),
+                ("热力图", "看各模块最近两周的掌握度", self.toggle_heatmap, "ghost"),
+                ("真题精析", "跳到真题笔记库看这道题的解析", self.wrong_link_notes, "ghost"),
+                ("清空", "清空错题本", self.clear_wrong, "mini")):
+            b = QPushButton(short)
             b.setProperty("class", cls)
+            b.setToolTip(tip)
             b.clicked.connect(slot)
             self._add_wrap(wrow, b, 3)
         lay.addLayout(wrow)
@@ -2505,7 +2537,7 @@ class MainWindow(QMainWindow):
         for d in self._docks:
             d.show()
         self.resizeDocks([self.dock_card, self.dock_video, self.dock_quiz],
-                         [300, 820, 330], Qt.Horizontal)
+                         [330, 770, 380], Qt.Horizontal)
         self.resizeDocks([self.dock_card, self.dock_tasks], [560, 300], Qt.Vertical)
         self.resizeDocks([self.dock_video, self.dock_trans], [620, 300], Qt.Vertical)
         self.resizeDocks([self.dock_quiz, self.dock_levels], [380, 380], Qt.Vertical)
@@ -3055,16 +3087,16 @@ class MainWindow(QMainWindow):
             b = QPushButton(info.get("name", key))
             b.setProperty("class", "ghost")
             b.clicked.connect(lambda _=False, k=key: self.free_quiz(k))
-            self._add_wrap(self.quiz_mod_row, b)
+            self._add_wrap(self.quiz_mod_row, b, 3)
         b = QPushButton("随机 10 题")
         b.setProperty("class", "primary")
         b.clicked.connect(lambda: self.free_quiz("mix"))
-        self._add_wrap(self.quiz_mod_row, b)
+        self._add_wrap(self.quiz_mod_row, b, 3)
         ocr_n = sum(len(v) for v in (self.store.ocr_questions or {}).values())
         b = QPushButton(f"OCR 题库（{ocr_n}）")
         b.setProperty("class", "ghost")
         b.clicked.connect(self.free_quiz_ocr)
-        self._add_wrap(self.quiz_mod_row, b)
+        self._add_wrap(self.quiz_mod_row, b, 3)
 
     def refresh_quiz(self):
         self._build_quiz_mod_buttons()
@@ -3155,11 +3187,11 @@ class MainWindow(QMainWindow):
             b = QPushButton(name)
             b.setProperty("class", "ghost")
             b.clicked.connect(lambda _=False, k=key: self.start_real(k))
-            self._add_wrap(self.real_mod_row, b)
+            self._add_wrap(self.real_mod_row, b, 3)
         b = QPushButton("整卷随机（30 题）")
         b.setProperty("class", "primary")
         b.clicked.connect(lambda: self.start_real("mix"))
-        self._add_wrap(self.real_mod_row, b)
+        self._add_wrap(self.real_mod_row, b, 3)
 
     def refresh_real(self):
         self._build_real_mod_buttons()
