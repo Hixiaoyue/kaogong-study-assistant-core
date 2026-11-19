@@ -23,7 +23,7 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from string import Template
 
-from PySide6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, QTimer, Signal, \
+from PySide6.QtCore import QByteArray, QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal, \
     QPropertyAnimation, QEasingCurve, QProcess, QUrl
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, \
     QPixmap, QDesktopServices
@@ -817,15 +817,21 @@ class VideoPane(QFrame):
         self.available = False
         self.player = None
         self.instance = None
+        self._vlc = None
         self._rate = 1.0
+        self._fs = None
+        self._sub_on = True
+        self._sub_path = ""
 
         lay = QVBoxLayout(self)
+        self._outer = lay
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
         self.video = QWidget(self)
         self.video.setStyleSheet("background:#000000;border-radius:8px;")
         self.video.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.video.setAttribute(Qt.WA_DontCreateNativeAncestors)
+        self.video.installEventFilter(self)
         lay.addWidget(self.video, 1)
 
         self.tip = QLabel("", self)
@@ -860,6 +866,19 @@ class VideoPane(QFrame):
                 self._rate_btns = [b]
             else:
                 self._rate_btns.append(b)
+        row.addSpacing(10)
+        self.btn_sub = QPushButton("字幕 开")
+        self.btn_sub.setProperty("class", "mini")
+        self.btn_sub.setCheckable(True)
+        self.btn_sub.setChecked(True)
+        self.btn_sub.setToolTip("显示 / 隐藏视频里的内嵌字幕（本讲需已转写）")
+        self.btn_sub.clicked.connect(lambda _=False: self.set_subtitle())
+        row.addWidget(self.btn_sub)
+        self.btn_fs = QPushButton("⛶ 全屏")
+        self.btn_fs.setProperty("class", "mini")
+        self.btn_fs.setToolTip("全屏播放：Esc 或双击画面退出")
+        self.btn_fs.clicked.connect(self.toggle_fullscreen)
+        row.addWidget(self.btn_fs)
         row.addStretch(1)
         self.lbl_time = QLabel("00:00 / 00:00")
         self.lbl_time.setProperty("class", "muted")
@@ -875,6 +894,7 @@ class VideoPane(QFrame):
                         os.environ["VLC_PLUGIN_PATH"] = plugins
                     break
             import vlc
+            self._vlc = vlc
             self.instance = vlc.Instance(["--no-video-title-show", "--quiet", "--no-osd"])
             self.player = self.instance.media_player_new()
             self.available = True
@@ -889,7 +909,8 @@ class VideoPane(QFrame):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self.tip.setGeometry(self.video.geometry())
+        if self.video.parent() is self:
+            self.tip.setGeometry(self.video.geometry())
 
     def _bind(self):
         if self.available:
@@ -898,7 +919,7 @@ class VideoPane(QFrame):
             except Exception:
                 pass
 
-    def load(self, path, start_ms=0):
+    def load(self, path, start_ms=0, srt=""):
         if not self.available:
             return False
         if not str(path).startswith(("http", "rtsp", "rtmp")) and not os.path.exists(path):
@@ -907,8 +928,11 @@ class VideoPane(QFrame):
             return False
         try:
             self.player.set_media(self.instance.media_new(path))
+            self._sub_path = srt if (srt and os.path.exists(srt)) else ""
+            self._attach_subtitle()
             self._bind()
             self.player.play()
+            QTimer.singleShot(700, self._ensure_subtitle_track)
             if start_ms and start_ms > 2000:
                 QTimer.singleShot(1200, lambda: self.seek_ms(start_ms))
             self.tip.hide()
@@ -917,6 +941,116 @@ class VideoPane(QFrame):
             self.tip.setText("播放失败：" + str(e))
             self.tip.show()
             return False
+
+    # ---------- 字幕 ----------
+    def _attach_subtitle(self):
+        """把本讲 srt 作为外挂字幕挂到 VLC，视频里就能看到字幕。"""
+        if not (self.available and self._sub_path):
+            return
+        try:
+            self.player.add_slave(self._vlc.MediaSlaveType.subtitle, self._sub_path, True)
+        except Exception:
+            pass
+
+    def _ensure_subtitle_track(self):
+        """播放后兜底：外挂字幕若没自动挂上，直接按文件加载一次。"""
+        if not (self.available and self._sub_path):
+            return
+        try:
+            if self.player.video_get_spu_count() <= 1:
+                self.player.video_set_subtitle_file(self._sub_path)
+        except Exception:
+            pass
+        if not self._sub_on:
+            QTimer.singleShot(200, lambda: self._apply_spu(False))
+
+    def _spu_ids(self):
+        ids = []
+        try:
+            desc = self.player.video_get_spu_description() or []
+        except Exception:
+            desc = []
+        for it in desc:
+            try:
+                sid = int(it[0])
+            except Exception:
+                continue
+            if sid >= 0:
+                ids.append(sid)
+        return ids
+
+    def _apply_spu(self, on):
+        if not self.available:
+            return
+        try:
+            if not on:
+                self.player.video_set_spu(-1)
+                return
+            ids = self._spu_ids()
+            if ids:
+                self.player.video_set_spu(ids[-1])
+        except Exception:
+            pass
+
+    def set_subtitle(self, on=None):
+        if on is None:
+            on = self.btn_sub.isChecked()
+        self._sub_on = bool(on)
+        self.btn_sub.setChecked(self._sub_on)
+        self.btn_sub.setText("字幕 开" if self._sub_on else "字幕 关")
+        self._apply_spu(self._sub_on)
+
+    # ---------- 全屏 ----------
+    def toggle_fullscreen(self):
+        if self._fs is None:
+            self.enter_fullscreen()
+        else:
+            self.exit_fullscreen()
+
+    def enter_fullscreen(self):
+        if self._fs is not None:
+            return
+        w = QWidget(None, Qt.Window | Qt.FramelessWindowHint)
+        w.setAttribute(Qt.WA_DeleteOnClose, False)
+        w.setStyleSheet("background:#000000;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.video.setParent(w)
+        self.video.setStyleSheet("background:#000000;border-radius:0;")
+        lay.addWidget(self.video)
+        w.installEventFilter(self)
+        self._fs = w
+        self.btn_fs.setText("⛶ 退出全屏")
+        w.showFullScreen()
+        QTimer.singleShot(80, self._bind)
+
+    def exit_fullscreen(self):
+        w = self._fs
+        if w is None:
+            return
+        self._fs = None
+        w.removeEventFilter(self)
+        self.video.setStyleSheet("background:#000000;border-radius:8px;")
+        self._outer.insertWidget(0, self.video, 1)
+        self.video.show()
+        w.hide()
+        w.deleteLater()
+        self.btn_fs.setText("⛶ 全屏")
+        QTimer.singleShot(80, self._bind)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.Close and obj is self._fs:
+            self.exit_fullscreen()
+            return False
+        if t == QEvent.KeyPress and self._fs is not None and ev.key() == Qt.Key_Escape:
+            self.exit_fullscreen()
+            return True
+        if t == QEvent.MouseButtonDblClick and (obj is self.video or obj is self._fs):
+            self.toggle_fullscreen()
+            return True
+        return super().eventFilter(obj, ev)
 
     def toggle(self):
         if self.available:
@@ -969,6 +1103,7 @@ class VideoPane(QFrame):
             pass
 
     def release(self):
+        self.exit_fullscreen()
         if self.available:
             try:
                 self.player.stop()
@@ -2515,7 +2650,7 @@ class MainWindow(QMainWindow):
         prog = self.store.data["progress"].get(item["video"], {})
         start = int(prog.get("ms", 0)) if start_ms is None else start_ms
         path = self.store.video_path(item)
-        ok = self.video.load(path, start)
+        ok = self.video.load(path, start, self.store.srt_of(item))
         self._load_srt(item)
         self.edit_note.blockSignals(True)
         self.edit_note.setPlainText(
