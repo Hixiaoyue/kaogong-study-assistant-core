@@ -23,7 +23,7 @@ app.processEvents()
 
 # 1. 十七个面板全部存在且可浮动/移动/关闭
 docks = win._docks
-print("DOCKS:", len(docks) == 18)
+print("DOCKS:", len(docks) == 19)
 ok_flags = all(
     d.isFloating() is False and
     (d.features() & app_qt.QDockWidget.DockWidgetFloatable) and

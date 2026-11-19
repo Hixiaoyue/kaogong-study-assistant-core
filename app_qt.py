@@ -51,7 +51,7 @@ QUIZ_FILE = os.path.join(BASE, "quiz.json")
 HN_FILE = os.path.join(BASE, "quiz_hn.json")
 OCR_FILE = os.path.join(BASE, "资料", "题库", "ocr_questions.json")
 ADVICE_FILE = os.path.join(BASE, "advice.json")
-LAYOUT_VER = 4
+LAYOUT_VER = 5
 
 RANKS = [
     (0, "备考新兵"), (300, "行测学徒"), (700, "刷题工兵"), (1200, "错题猎人"),
@@ -1699,6 +1699,7 @@ class MainWindow(QMainWindow):
         self.addToolBarBreak(Qt.TopToolBarArea)
         self.addToolBar(Qt.TopToolBarArea, bar)
         for emoji, label, tip, slot in (
+                ("🗺️", "新手地图", "先看这个：学习顺序优先级和每天怎么学", lambda: self._raise_dock(self.dock_guide)),
                 ("▶", "播放 / 暂停", "播放或暂停当前视频", lambda: self.video.toggle()),
                 ("⛶", "全屏", "全屏播放，按 Esc 或双击画面退出", lambda: self.video.toggle_fullscreen()),
                 ("💬", "字幕", "打开 / 关闭视频里的字幕", self._toggle_subtitle_top),
@@ -1833,7 +1834,7 @@ class MainWindow(QMainWindow):
     # 内容较高/较宽的面板套一层滚动区：面板缩小时内部滚动，而不是把窗口撑大
     SCROLL_DOCKS = {"dockTasks", "dockImports", "dockReview", "dockPoints", "dockQuiz",
                     "dockReal", "dockExam", "dockLevels", "dockCourses", "dockNotesLib",
-                    "dockCal", "dockProg", "dockRoute", "dockSettings"}
+                    "dockCal", "dockProg", "dockRoute", "dockSettings", "dockGuide"}
 
     def _mkdock(self, obj, title):
         d = QDockWidget(title, self)
@@ -2470,17 +2471,124 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
         self._refresh_env_labels()
 
+        # 19 新手地图
+        self.dock_guide, lay = self._mkdock("dockGuide", "🗺️ 新手地图")
+        self._build_guide(lay)
+
         for d in (self.dock_card, self.dock_tasks, self.dock_imports, self.dock_review,
                   self.dock_video, self.dock_trans, self.dock_notes, self.dock_points,
                   self.dock_quiz, self.dock_real, self.dock_exam, self.dock_levels, self.dock_courses,
                   self.dock_noteslib, self.dock_cal, self.dock_prog, self.dock_route,
-                  self.dock_settings):
+                  self.dock_settings, self.dock_guide):
             d.setFeatures(QDockWidget.DockWidgetMovable |
                           QDockWidget.DockWidgetFloatable |
                           QDockWidget.DockWidgetClosable)
             d.setAllowedAreas(Qt.AllDockWidgetAreas)
             self._docks.append(d)
             self._polish_dock_title(d)
+
+    def _build_guide(self, lay):
+        """新手小白地图：先做什么、按什么优先级学、每天/每周怎么安排。"""
+        lay.addWidget(self._mklabel("第一次用？照这条路线走，别一上来就乱刷题", "h1"))
+        lay.addWidget(self._mklabel(
+            "这套软件不是一个题库，而是把「看课 → 记笔记 → 刷题 → 复习 → 模考」串成闭环，"
+            "每个面板只负责其中一环。按下面的顺序用，效率最高。", "muted"))
+
+        # 1. 开机三步
+        lay.addWidget(self._mklabel("第 1 步 · 先把课跑起来（只做一次）", "h2"))
+        lay.addWidget(self._mklabel(
+            "① 到「⚙️ 设置」→「选择课程目录」，软件自动解析全部讲次；\n"
+            "② 优先转写第 1 讲，其余讲次后台排队，不耽误你马上开学；\n"
+            "③ 回到「🎯 今日学习」，点「开始今天的学习」即可看课。", "muted"))
+        row = QHBoxLayout()
+        for text, cls, slot in (("🛠 选择课程目录", "primary", self._choose_course_root),
+                                ("▶ 打开今天这一讲", "ghost", self.start_today)):
+            b = QPushButton(text)
+            b.setProperty("class", cls)
+            b.clicked.connect(lambda _=False, s=slot: s())
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        # 2. 模块优先级
+        lay.addWidget(self._mklabel("第 2 步 · 行测模块学习优先级", "h2"))
+        prio = QLabel()
+        prio.setTextFormat(Qt.RichText)
+        prio.setWordWrap(True)
+        prio.setText(
+            "<table cellspacing='0' cellpadding='5'>"
+            "<tr><td><b>1</b></td><td><b>资料分析</b></td>"
+            "<td>提分最快：速算、增长率、比重，先学到顺手</td><td>正确率 85%</td></tr>"
+            "<tr><td><b>2</b></td><td><b>判断推理</b></td>"
+            "<td>题量最大：图形、定义、类比、逻辑分开练</td><td>正确率 75%</td></tr>"
+            "<tr><td><b>3</b></td><td><b>言语理解</b></td>"
+            "<td>方法+语感最稳：主旨、细节、逻辑填空</td><td>正确率 75%</td></tr>"
+            "<tr><td><b>4</b></td><td><b>数量关系</b></td>"
+            "<td>只挑简单题型，绝不恋战</td><td>挑 5~8 题</td></tr>"
+            "<tr><td><b>5</b></td><td><b>常识判断</b></td>"
+            "<td>碎片时间看，不专门刷</td><td>每天 10 分钟</td></tr>"
+            "</table>")
+        lay.addWidget(prio)
+        lay.addWidget(self._mklabel(
+            "记住：资料分析先学、先练、先拿分；数量关系放到最后，性价比低。", "faint"))
+
+        # 3. 每天
+        lay.addWidget(self._mklabel("第 3 步 · 每天怎么安排（以 2 小时为例）", "h2"))
+        lay.addWidget(self._mklabel(
+            "60 分钟　看课：1.25 倍速，边看边用「✍️ 记一句」攒笔记\n"
+            "40 分钟　刷当天模块题：刷题中心 → 选模块 → 做完看解析\n"
+            "20 分钟　复习：错题本按艾宾浩斯自动排队，到期就做\n"
+            "结束时勾掉「今日任务」，开宝箱、攒 XP（别小看这个，能坚持住）", "muted"))
+        row2 = QHBoxLayout()
+        b = QPushButton("📝 去刷题")
+        b.setProperty("class", "ghost")
+        b.clicked.connect(lambda: self._raise_dock(self.dock_quiz))
+        row2.addWidget(b)
+        b = QPushButton("🧠 开始复习")
+        b.setProperty("class", "ghost")
+        b.clicked.connect(self.start_review)
+        row2.addWidget(b)
+        row2.addStretch(1)
+        lay.addLayout(row2)
+
+        # 4. 每周
+        lay.addWidget(self._mklabel("第 4 步 · 每周固定动作", "h2"))
+        lay.addWidget(self._mklabel(
+            "周六　全真模拟考 120 分钟：模拟考 → 选年份 → 开始；想线下做就「导出打印卷」，"
+            "带答题卡和答案解析，A4 打印即可。\n"
+            "周日　错题重做 + 看「🏆 战绩」和「💡 掌握度热力图」，找出最弱模块，"
+            "下周多排 1 讲；计划落后就去「面板 → 学习模式」点顺延重排，别硬堆。", "muted"))
+        row3 = QHBoxLayout()
+        b = QPushButton("🧪 打开模拟考")
+        b.setProperty("class", "primary")
+        b.clicked.connect(lambda: self._raise_dock(self.dock_exam))
+        row3.addWidget(b)
+        row3.addStretch(1)
+        lay.addLayout(row3)
+
+        # 5. 面板速查
+        lay.addWidget(self._mklabel("第 5 步 · 面板速查", "h2"))
+        lay.addWidget(self._mklabel(
+            "🎬 学习台　　看课、倍速、字幕、全屏\n"
+            "📜 同步文稿　字幕逐句跳转，点哪句跳哪句\n"
+            "✍️ 我的笔记　边看边记，15 秒自动保存\n"
+            "💡 本讲要点　自动生成的重点，可转成本讲自测\n"
+            "📝 刷题中心　模块刷题、错题本、掌握度热力图\n"
+            "📜 历年真题　按年份/模块抽真题练\n"
+            "🧪 模拟考　　全真限时、混版组卷、打印线下卷\n"
+            "🗺️ 闯关/🎓 课程库　看整体进度和逐讲状态\n"
+            "📅 学习日历 / 🏆 战绩 / 🧭 学习顺序　管节奏、看成长、排顺序\n"
+            "⚙️ 设置　　课程目录、运行库、备份、每日学习时长", "muted"))
+
+        # 6. 常见坑
+        lay.addWidget(self._mklabel("新手最容易踩的坑", "h2"))
+        lay.addWidget(self._mklabel(
+            "× 一上来就刷整套真题 → 基础没打牢，正确率上不去还打击信心\n"
+            "× 只刷题不看课 → 方法没学会，同一类题反复错\n"
+            "× 错题不复习 → 等于白做，艾宾浩斯队列一定要清\n"
+            "× 计划落后硬追 → 用「顺延重排」把任务摊到以后，别一天补三讲\n"
+            "× 追求看完所有课 → 看完不等于会做，输出（做题+复盘）才是关键", "muted"))
+        lay.addStretch(1)
 
     def _mklabel(self, text, cls=None):
         lb = QLabel(text)
@@ -2511,6 +2619,7 @@ class MainWindow(QMainWindow):
         # ── 左列：今日学习 上 / 任务·导入·复习 下 ───────────
         self.tabifyDockWidget(self.dock_tasks, self.dock_imports)
         self.tabifyDockWidget(self.dock_tasks, self.dock_review)
+        self.tabifyDockWidget(self.dock_tasks, self.dock_guide)
         self.dock_tasks.raise_()
 
         # ── 中列：学习台 上 / 文稿·笔记·要点 下 ────────────

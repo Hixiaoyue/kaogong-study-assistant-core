@@ -30,8 +30,8 @@ def check(name, cond, extra=""):
         fails.append(name)
 
 
-# 1. 18 个面板全在默认布局里可见
-check("18 个面板", len(win._docks) == 18, len(win._docks))
+# 1. 19 个面板全在默认布局里可见
+check("19 个面板", len(win._docks) == 19, len(win._docks))
 check("全部可见", all(d.isVisible() for d in win._docks))
 
 # 2. 三列：左 < 中 < 右
@@ -60,7 +60,7 @@ check("实际宽度未超屏", win.width() <= 1600, win.width())
 # 6. PS 式面板切换条
 bar = win.findChild(QToolBar, "PanelBar")
 check("面板条存在", bar is not None)
-check("面板条 18 个按钮", len(win._panel_btns) == 18, len(win._panel_btns))
+check("面板条 19 个按钮", len(win._panel_btns) == 19, len(win._panel_btns))
 b0 = win._panel_btns[0]
 b0.click()
 app.processEvents()
@@ -77,7 +77,7 @@ vis = [d.objectName() for d in win._docks if d.isVisible()]
 check("刷题模式只留刷题相关", "dockQuiz" in vis and "dockVideo" not in vis, vis)
 win.apply_workspace("all")
 app.processEvents()
-check("全部面板恢复", sum(1 for d in win._docks if d.isVisible()) == 18)
+check("全部面板恢复", sum(1 for d in win._docks if d.isVisible()) == 19)
 
 # 8. 重置布局
 win.dock_card.hide()
@@ -94,8 +94,16 @@ for t in ("播放 / 暂停", "全屏", "字幕", "记一句", "转写本讲", "�
 
 # 10. 左侧面板条每个按钮都有文字名
 names = [b.text() for b in win._panel_btns]
-check("面板条都有文字", all(names) and len(names) == 18, names)
-check("面板条含关键面板", {"今日学习", "学习台", "刷题中心", "设置"} <= set(names), names)
+check("面板条都有文字", all(names) and len(names) == 19, names)
+check("面板条含关键面板", {"今日学习", "学习台", "刷题中心", "新手地图", "设置"} <= set(names), names)
+
+# 11. 新手地图内容
+guide_texts = [lb.text() for lb in win.dock_guide.findChildren(app_qt.QLabel)]
+blob = "\n".join(guide_texts)
+check("新手地图有标题", "第一次用" in blob)
+check("新手地图有优先级", "资料分析" in blob and "判断推理" in blob)
+check("新手地图有每日安排", "60 分钟" in blob)
+check("新手地图有每周动作", "模拟考" in blob)
 
 io.open(data_path, "w", encoding="utf-8").write(backup)
 print("----")
