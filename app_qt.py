@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
-    QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QToolBar,
+    QSpinBox, QSplitter, QTabBar, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QToolBar,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -51,7 +51,7 @@ QUIZ_FILE = os.path.join(BASE, "quiz.json")
 HN_FILE = os.path.join(BASE, "quiz_hn.json")
 OCR_FILE = os.path.join(BASE, "资料", "题库", "ocr_questions.json")
 ADVICE_FILE = os.path.join(BASE, "advice.json")
-LAYOUT_VER = 5
+LAYOUT_VER = 6
 
 RANKS = [
     (0, "备考新兵"), (300, "行测学徒"), (700, "刷题工兵"), (1200, "错题猎人"),
@@ -247,10 +247,20 @@ QDockWidget::float-button:hover { background: $sel; }
 QScrollArea#DockScroll { background: transparent; border: none; }
 QScrollArea#DockScroll > QWidget > QWidget { background: $bg; }
 
-QTabBar::tab { background: $tb; color: $muted; padding: 8px 16px;
-    border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px; }
+QTabBar::tab { background: $tb; color: $muted; padding: 6px 10px; font-size: 9pt;
+    border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 1px; }
 QTabBar::tab:selected { background: $card; color: $text; }
 QTabBar::tab:hover:!selected { color: $text; }
+
+QPushButton[class="chipbtn"] { background: transparent; border: 1px solid $line;
+    color: $muted; padding: 5px 8px; border-radius: 7px; font-size: 9.5pt; }
+QPushButton[class="chipbtn"]:hover { color: $text; border-color: $accent; background: $hover; }
+
+#GuideCard { background: $card; border: 1px solid $line; border-radius: 10px; }
+#GuideBadge { background: $chipbg; color: $accent; border-radius: 13px;
+    font-size: 10pt; font-weight: 700; }
+#GuideKey { color: $muted; font-size: 9.5pt; }
+#GuideVal { color: $text; font-size: 9.5pt; }
 
 QPushButton { background: $btn; border: 1px solid $line; border-radius: 8px;
     padding: 7px 14px; color: $text; }
@@ -1722,7 +1732,11 @@ class MainWindow(QMainWindow):
     def _build_panels_menu(self):
         m = QMenu(self)
         for d in self._docks:
-            m.addAction(d.toggleViewAction())
+            act = m.addAction(getattr(d, "full_title", d.windowTitle()))
+            act.setCheckable(True)
+            act.setChecked(not d.isHidden())
+            act.triggered.connect(lambda checked=False, dd=d: self._toggle_dock(dd, checked))
+            d.visibilityChanged.connect(act.setChecked)
         m.addSeparator()
         for name, label in (("study", "📖 学习模式"), ("quiz", "📝 刷题模式"),
                             ("review", "🔁 复盘模式"), ("all", "🧩 全部面板")):
@@ -1747,7 +1761,7 @@ class MainWindow(QMainWindow):
         self._panel_btns = []
         sep_after = {3, 7, 13}   # 左列 / 中列 / 右列 之后各断一次
         for i, d in enumerate(self._docks):
-            title = d.windowTitle()
+            title = getattr(d, "full_title", d.windowTitle())
             parts = title.split(" ", 1)
             emoji = parts[0]
             name = parts[1] if len(parts) > 1 else title
@@ -1839,6 +1853,7 @@ class MainWindow(QMainWindow):
     def _mkdock(self, obj, title):
         d = QDockWidget(title, self)
         d.setObjectName(obj)
+        d.full_title = title
         body = QWidget()
         body.setObjectName("DockBody")
         lay = QVBoxLayout(body)
@@ -2029,9 +2044,9 @@ class MainWindow(QMainWindow):
         wrow.setSpacing(6)
         for short, tip, slot, cls in (
                 ("重做", "把错题本里的题再做一遍", self.review_wrong, "primary"),
-                ("艾宾浩斯", "按记忆曲线复习到期的题", self.start_review, "ghost"),
-                ("热力图", "看各模块最近两周的掌握度", self.toggle_heatmap, "ghost"),
-                ("真题精析", "跳到真题笔记库看这道题的解析", self.wrong_link_notes, "ghost"),
+                ("艾宾浩斯", "按记忆曲线复习到期的题", self.start_review, "chipbtn"),
+                ("热力图", "看各模块最近两周的掌握度", self.toggle_heatmap, "chipbtn"),
+                ("真题精析", "跳到真题笔记库看这道题的解析", self.wrong_link_notes, "chipbtn"),
                 ("清空", "清空错题本", self.clear_wrong, "mini")):
             b = QPushButton(short)
             b.setProperty("class", cls)
@@ -2180,9 +2195,9 @@ class MainWindow(QMainWindow):
 
         # 11 闯关地图
         self.dock_levels, lay = self._mkdock("dockLevels", "🗺️ 闯关地图")
-        lsplit = QSplitter(Qt.Horizontal)
+        lsplit = QSplitter(Qt.Vertical)
         self.list_levels = QListWidget()
-        self.list_levels.setMaximumWidth(300)
+        self.list_levels.setMaximumHeight(170)
         self.list_levels.currentRowChanged.connect(self._on_level_select)
         lsplit.addWidget(self.list_levels)
         lscr = QScrollArea()
@@ -2475,6 +2490,22 @@ class MainWindow(QMainWindow):
         self.dock_guide, lay = self._mkdock("dockGuide", "🗺️ 新手地图")
         self._build_guide(lay)
 
+        # 标签页用短名，避免窄列里被省略号截断；标题栏和面板条仍显示全名
+        short_names = {
+            self.dock_tasks: "任务", self.dock_imports: "导入",
+            self.dock_review: "复习", self.dock_guide: "新手地图",
+            self.dock_trans: "文稿", self.dock_notes: "笔记",
+            self.dock_points: "要点", self.dock_quiz: "刷题",
+            self.dock_real: "真题", self.dock_exam: "模考",
+            self.dock_levels: "闯关", self.dock_courses: "课程",
+            self.dock_noteslib: "笔记库", self.dock_cal: "日历",
+            self.dock_prog: "战绩", self.dock_route: "顺序",
+            self.dock_settings: "设置",
+        }
+        for d, s in short_names.items():
+            d.setWindowTitle(s)
+            d.titlebar.lbl.setText(d.full_title)
+
         for d in (self.dock_card, self.dock_tasks, self.dock_imports, self.dock_review,
                   self.dock_video, self.dock_trans, self.dock_notes, self.dock_points,
                   self.dock_quiz, self.dock_real, self.dock_exam, self.dock_levels, self.dock_courses,
@@ -2487,107 +2518,111 @@ class MainWindow(QMainWindow):
             self._docks.append(d)
             self._polish_dock_title(d)
 
+    def _guide_card(self, lay, step, title, body=None, rows=None, buttons=()):
+        """一张卡片：圆形序号 + 标题 + 说明/键值行 + 操作按钮。"""
+        card = QFrame()
+        card.setObjectName("GuideCard")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        badge = QLabel(step)
+        badge.setObjectName("GuideBadge")
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setFixedSize(24, 24)
+        head.addWidget(badge, 0, Qt.AlignTop)
+        t = QLabel(title)
+        t.setProperty("class", "h2")
+        t.setWordWrap(True)
+        head.addWidget(t, 1)
+        v.addLayout(head)
+
+        if body:
+            b = QLabel(body)
+            b.setWordWrap(True)
+            b.setProperty("class", "muted")
+            v.addWidget(b)
+
+        if rows:
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(6)
+            for r, (k, val) in enumerate(rows):
+                kl = QLabel(k)
+                kl.setObjectName("GuideKey")
+                kl.setWordWrap(True)
+                vl = QLabel(val)
+                vl.setObjectName("GuideVal")
+                vl.setWordWrap(True)
+                grid.addWidget(kl, r, 0)
+                grid.addWidget(vl, r, 1)
+            grid.setColumnStretch(1, 1)
+            v.addLayout(grid)
+
+        if buttons:
+            hr = QHBoxLayout()
+            hr.setSpacing(8)
+            for text, cls, slot in buttons:
+                pb = QPushButton(text)
+                pb.setProperty("class", cls)
+                pb.clicked.connect(lambda _=False, s=slot: s())
+                hr.addWidget(pb)
+            hr.addStretch(1)
+            v.addLayout(hr)
+        lay.addWidget(card)
+
     def _build_guide(self, lay):
         """新手小白地图：先做什么、按什么优先级学、每天/每周怎么安排。"""
-        lay.addWidget(self._mklabel("第一次用？照这条路线走，别一上来就乱刷题", "h1"))
+        title = QLabel("新手小白地图")
+        title.setProperty("class", "h2")
+        lay.addWidget(title)
         lay.addWidget(self._mklabel(
-            "这套软件不是一个题库，而是把「看课 → 记笔记 → 刷题 → 复习 → 模考」串成闭环，"
-            "每个面板只负责其中一环。按下面的顺序用，效率最高。", "muted"))
+            "这套软件把「看课 → 记笔记 → 刷题 → 复习 → 模考」串成闭环，"
+            "每个面板只负责一环。照下面 5 张卡片走，别一上来就乱刷题。", "muted"))
 
-        # 1. 开机三步
-        lay.addWidget(self._mklabel("第 1 步 · 先把课跑起来（只做一次）", "h2"))
-        lay.addWidget(self._mklabel(
-            "① 到「⚙️ 设置」→「选择课程目录」，软件自动解析全部讲次；\n"
-            "② 优先转写第 1 讲，其余讲次后台排队，不耽误你马上开学；\n"
-            "③ 回到「🎯 今日学习」，点「开始今天的学习」即可看课。", "muted"))
-        row = QHBoxLayout()
-        for text, cls, slot in (("🛠 选择课程目录", "primary", self._choose_course_root),
-                                ("▶ 打开今天这一讲", "ghost", self.start_today)):
-            b = QPushButton(text)
-            b.setProperty("class", cls)
-            b.clicked.connect(lambda _=False, s=slot: s())
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
+        self._guide_card(
+            lay, "1", "先把课跑起来（只做一次）",
+            "到「⚙️ 设置」选课程目录，软件自动解析全部讲次，并优先转写第 1 讲，"
+            "其余在后台排队；转好就能直接开学。",
+            buttons=[("🛠 选择课程目录", "primary", self._choose_course_root),
+                     ("▶ 打开今天这一讲", "ghost", self.start_today)])
 
-        # 2. 模块优先级
-        lay.addWidget(self._mklabel("第 2 步 · 行测模块学习优先级", "h2"))
-        prio = QLabel()
-        prio.setTextFormat(Qt.RichText)
-        prio.setWordWrap(True)
-        prio.setText(
-            "<table cellspacing='0' cellpadding='5'>"
-            "<tr><td><b>1</b></td><td><b>资料分析</b></td>"
-            "<td>提分最快：速算、增长率、比重，先学到顺手</td><td>正确率 85%</td></tr>"
-            "<tr><td><b>2</b></td><td><b>判断推理</b></td>"
-            "<td>题量最大：图形、定义、类比、逻辑分开练</td><td>正确率 75%</td></tr>"
-            "<tr><td><b>3</b></td><td><b>言语理解</b></td>"
-            "<td>方法+语感最稳：主旨、细节、逻辑填空</td><td>正确率 75%</td></tr>"
-            "<tr><td><b>4</b></td><td><b>数量关系</b></td>"
-            "<td>只挑简单题型，绝不恋战</td><td>挑 5~8 题</td></tr>"
-            "<tr><td><b>5</b></td><td><b>常识判断</b></td>"
-            "<td>碎片时间看，不专门刷</td><td>每天 10 分钟</td></tr>"
-            "</table>")
-        lay.addWidget(prio)
-        lay.addWidget(self._mklabel(
-            "记住：资料分析先学、先练、先拿分；数量关系放到最后，性价比低。", "faint"))
+        self._guide_card(
+            lay, "2", "行测模块学习优先级",
+            "先学提分最快、最稳的模块，数量关系放最后。",
+            rows=[("① 资料分析", "提分最快：速算 · 增长率 · 比重　　目标 85%"),
+                  ("② 判断推理", "题量最大：图形 / 定义 / 类比 / 逻辑　目标 75%"),
+                  ("③ 言语理解", "方法 + 语感最稳：主旨 / 细节 / 逻辑填空　目标 75%"),
+                  ("④ 数量关系", "只挑简单题型，绝不恋战　　挑 5~8 题"),
+                  ("⑤ 常识判断", "碎片时间看，不专门刷　　每天 10 分钟")])
 
-        # 3. 每天
-        lay.addWidget(self._mklabel("第 3 步 · 每天怎么安排（以 2 小时为例）", "h2"))
-        lay.addWidget(self._mklabel(
-            "60 分钟　看课：1.25 倍速，边看边用「✍️ 记一句」攒笔记\n"
-            "40 分钟　刷当天模块题：刷题中心 → 选模块 → 做完看解析\n"
-            "20 分钟　复习：错题本按艾宾浩斯自动排队，到期就做\n"
-            "结束时勾掉「今日任务」，开宝箱、攒 XP（别小看这个，能坚持住）", "muted"))
-        row2 = QHBoxLayout()
-        b = QPushButton("📝 去刷题")
-        b.setProperty("class", "ghost")
-        b.clicked.connect(lambda: self._raise_dock(self.dock_quiz))
-        row2.addWidget(b)
-        b = QPushButton("🧠 开始复习")
-        b.setProperty("class", "ghost")
-        b.clicked.connect(self.start_review)
-        row2.addWidget(b)
-        row2.addStretch(1)
-        lay.addLayout(row2)
+        self._guide_card(
+            lay, "3", "每天怎么安排（以 2 小时为例）",
+            rows=[("60 分钟 · 看课", "1.25 倍速，边看边用「✍️ 记一句」攒笔记"),
+                  ("40 分钟 · 刷题", "刷题中心选当天模块，做完立刻看解析"),
+                  ("20 分钟 · 复习", "错题本按艾宾浩斯自动排队，到期就做"),
+                  ("收尾", "勾掉「今日任务」，开宝箱攒 XP，别小看它能让你坚持住")],
+            buttons=[("📝 去刷题", "ghost", lambda: self._raise_dock(self.dock_quiz)),
+                     ("🧠 开始复习", "ghost", self.start_review)])
 
-        # 4. 每周
-        lay.addWidget(self._mklabel("第 4 步 · 每周固定动作", "h2"))
-        lay.addWidget(self._mklabel(
-            "周六　全真模拟考 120 分钟：模拟考 → 选年份 → 开始；想线下做就「导出打印卷」，"
-            "带答题卡和答案解析，A4 打印即可。\n"
-            "周日　错题重做 + 看「🏆 战绩」和「💡 掌握度热力图」，找出最弱模块，"
-            "下周多排 1 讲；计划落后就去「面板 → 学习模式」点顺延重排，别硬堆。", "muted"))
-        row3 = QHBoxLayout()
-        b = QPushButton("🧪 打开模拟考")
-        b.setProperty("class", "primary")
-        b.clicked.connect(lambda: self._raise_dock(self.dock_exam))
-        row3.addWidget(b)
-        row3.addStretch(1)
-        lay.addLayout(row3)
+        self._guide_card(
+            lay, "4", "每周固定动作",
+            "周六做全真模拟考，周日复盘；计划落后就顺延重排，不要硬堆任务。",
+            rows=[("周六 · 模考", "限时 120 分钟整套真题；想线下做就「导出打印卷」，A4 打印带答题卡和解析"),
+                  ("周日 · 复盘", "错题重做 + 看「战绩」「掌握度热力图」，找出最弱模块，下周多排 1 讲"),
+                  ("落后时", "面板 → 学习模式 → 顺延重排，把任务摊到以后")],
+            buttons=[("🧪 打开模拟考", "primary", lambda: self._raise_dock(self.dock_exam))])
 
-        # 5. 面板速查
-        lay.addWidget(self._mklabel("第 5 步 · 面板速查", "h2"))
-        lay.addWidget(self._mklabel(
-            "🎬 学习台　　看课、倍速、字幕、全屏\n"
-            "📜 同步文稿　字幕逐句跳转，点哪句跳哪句\n"
-            "✍️ 我的笔记　边看边记，15 秒自动保存\n"
-            "💡 本讲要点　自动生成的重点，可转成本讲自测\n"
-            "📝 刷题中心　模块刷题、错题本、掌握度热力图\n"
-            "📜 历年真题　按年份/模块抽真题练\n"
-            "🧪 模拟考　　全真限时、混版组卷、打印线下卷\n"
-            "🗺️ 闯关/🎓 课程库　看整体进度和逐讲状态\n"
-            "📅 学习日历 / 🏆 战绩 / 🧭 学习顺序　管节奏、看成长、排顺序\n"
-            "⚙️ 设置　　课程目录、运行库、备份、每日学习时长", "muted"))
+        self._guide_card(
+            lay, "5", "新手最容易踩的 5 个坑",
+            rows=[("×", "一上来就刷整套真题：基础没打牢，正确率低还打击信心"),
+                  ("×", "只刷题不看课：方法没学会，同一类题反复错"),
+                  ("×", "错题不复习：等于白做，艾宾浩斯队列一定要清"),
+                  ("×", "计划落后硬追：一天补三讲，第三天就放弃"),
+                  ("×", "追求看完所有课：看完不等于会做，做题 + 复盘才是关键")])
 
-        # 6. 常见坑
-        lay.addWidget(self._mklabel("新手最容易踩的坑", "h2"))
-        lay.addWidget(self._mklabel(
-            "× 一上来就刷整套真题 → 基础没打牢，正确率上不去还打击信心\n"
-            "× 只刷题不看课 → 方法没学会，同一类题反复错\n"
-            "× 错题不复习 → 等于白做，艾宾浩斯队列一定要清\n"
-            "× 计划落后硬追 → 用「顺延重排」把任务摊到以后，别一天补三讲\n"
-            "× 追求看完所有课 → 看完不等于会做，输出（做题+复盘）才是关键", "muted"))
         lay.addStretch(1)
 
     def _mklabel(self, text, cls=None):
@@ -2650,6 +2685,10 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.dock_card, self.dock_tasks], [560, 300], Qt.Vertical)
         self.resizeDocks([self.dock_video, self.dock_trans], [620, 300], Qt.Vertical)
         self.resizeDocks([self.dock_quiz, self.dock_levels], [380, 380], Qt.Vertical)
+        # 标签多了不要挤成省略号，改成可滚动
+        for tbar in self.findChildren(QTabBar):
+            tbar.setUsesScrollButtons(True)
+            tbar.setElideMode(Qt.ElideNone)
         self._build_panels_menu()
 
     def reset_layout(self):
@@ -3194,7 +3233,7 @@ class MainWindow(QMainWindow):
             if key == "mix":
                 continue
             b = QPushButton(info.get("name", key))
-            b.setProperty("class", "ghost")
+            b.setProperty("class", "chipbtn")
             b.clicked.connect(lambda _=False, k=key: self.free_quiz(k))
             self._add_wrap(self.quiz_mod_row, b, 3)
         b = QPushButton("随机 10 题")
@@ -3203,7 +3242,7 @@ class MainWindow(QMainWindow):
         self._add_wrap(self.quiz_mod_row, b, 3)
         ocr_n = sum(len(v) for v in (self.store.ocr_questions or {}).values())
         b = QPushButton(f"OCR 题库（{ocr_n}）")
-        b.setProperty("class", "ghost")
+        b.setProperty("class", "chipbtn")
         b.clicked.connect(self.free_quiz_ocr)
         self._add_wrap(self.quiz_mod_row, b, 3)
 
@@ -3294,7 +3333,7 @@ class MainWindow(QMainWindow):
         for key in ("cs", "yy", "sl", "pd", "zl", "zz"):
             name = self.store.quiz.get("modules", {}).get(key, {}).get("name", key)
             b = QPushButton(name)
-            b.setProperty("class", "ghost")
+            b.setProperty("class", "chipbtn")
             b.clicked.connect(lambda _=False, k=key: self.start_real(k))
             self._add_wrap(self.real_mod_row, b, 3)
         b = QPushButton("整卷随机（30 题）")
@@ -3553,7 +3592,7 @@ class MainWindow(QMainWindow):
         modinfo = self.store.quiz.get("modules", {}).get(mod, {})
         unlocked = self.store.is_unlocked(n)
         trow = QHBoxLayout()
-        trow.addWidget(self._mklabel(f"第 {n} 关 · {wp.get('theme', '')}", "h1"))
+        trow.addWidget(self._mklabel(f"第 {n} 关 · {wp.get('theme', '')}", "h2"))
         state_txt = "已通关 ★" if st.get("clear") else ("可挑战" if unlocked else "未解锁")
         sl = QLabel(state_txt)
         sl.setProperty("class", "ok" if st.get("clear") else "muted")

@@ -100,7 +100,7 @@ check("面板条含关键面板", {"今日学习", "学习台", "刷题中心", 
 # 11. 新手地图内容
 guide_texts = [lb.text() for lb in win.dock_guide.findChildren(app_qt.QLabel)]
 blob = "\n".join(guide_texts)
-check("新手地图有标题", "第一次用" in blob)
+check("新手地图有标题", "新手小白地图" in blob)
 check("新手地图有优先级", "资料分析" in blob and "判断推理" in blob)
 check("新手地图有每日安排", "60 分钟" in blob)
 check("新手地图有每周动作", "模拟考" in blob)
