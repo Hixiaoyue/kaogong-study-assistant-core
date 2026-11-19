@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""布局回归测试：三列分区、PS 式面板切换条、工作区预设、窗口最小尺寸"""
+"""布局回归测试：三列清爽布局、默认隐藏次要面板、面板菜单、工作区、新手地图"""
 import io, os, sys
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 APP_DIR = r"C:\Users\Administrator\Desktop\考公学习助手"
@@ -16,8 +16,10 @@ QMessageBox.exec = lambda _self: 0
 
 app = QApplication([])
 win = app_qt.MainWindow()
+win.showNormal()
 win.resize(1480, 940)
 win.show()
+win.reset_layout()
 for _ in range(12):
     app.processEvents()
 
@@ -30,9 +32,18 @@ def check(name, cond, extra=""):
         fails.append(name)
 
 
-# 1. 19 个面板全在默认布局里可见
+DEFAULT_ON = {"dockCard", "dockTasks", "dockImports", "dockReview", "dockGuide",
+              "dockVideo", "dockTrans", "dockNotes", "dockPoints",
+              "dockQuiz", "dockReal", "dockExam"}
+
+# 1. 面板总数与默认可见数（只留三栏，其余收起）
 check("19 个面板", len(win._docks) == 19, len(win._docks))
-check("全部可见", all(d.isVisible() for d in win._docks))
+vis = {d.objectName() for d in win._docks if d.isVisible()}
+check("默认只显示 12 个", vis == DEFAULT_ON, sorted(vis))
+check("次要面板默认收起",
+      all(not d.isVisible() for d in (win.dock_levels, win.dock_courses,
+                                      win.dock_noteslib, win.dock_cal,
+                                      win.dock_prog, win.dock_route, win.dock_settings)))
 
 # 2. 三列：左 < 中 < 右
 card, video, quiz = win.dock_card.geometry(), win.dock_video.geometry(), win.dock_quiz.geometry()
@@ -41,34 +52,31 @@ check("三列顺序", card.x() < video.x() < quiz.x(),
 check("学习台最宽", video.width() > card.width() and video.width() > quiz.width(),
       f"{card.width()}/{video.width()}/{quiz.width()}")
 
-# 3. 每列上下分块（纵坐标不重叠）
-check("左列分上下", win.dock_tasks.geometry().y() >= card.y() + card.height() - 8,
-      f"tasks.y={win.dock_tasks.geometry().y()} card.bottom={card.y() + card.height()}")
+# 3. 每列上下分块
+check("左列分上下", win.dock_tasks.geometry().y() >= card.y() + card.height() - 8)
 check("中列分上下", win.dock_trans.geometry().y() >= video.y() + video.height() - 8)
-check("右列分上下", win.dock_levels.geometry().y() >= quiz.y() + quiz.height() - 8)
+check("右列分上下", win.dock_real.geometry().y() >= quiz.y() + quiz.height() - 8)
 
-# 4. 底栏在下方、横跨整窗
-cal = win.dock_cal.geometry()
-check("底栏在下", cal.y() > video.y() + video.height())
-check("底栏横跨", cal.width() > video.width() * 1.5, cal.width())
-
-# 5. 窗口不被面板撑大
+# 4. 窗口不被面板撑大
 mw = win.minimumSizeHint().width()
 check("最小宽度可容纳 1480", mw <= 1480, mw)
 check("实际宽度未超屏", win.width() <= 1600, win.width())
 
-# 6. PS 式面板切换条
-bar = win.findChild(QToolBar, "PanelBar")
-check("面板条存在", bar is not None)
-check("面板条 19 个按钮", len(win._panel_btns) == 19, len(win._panel_btns))
-b0 = win._panel_btns[0]
-b0.click()
+# 5. 顶部只有一条主工具栏
+bars = [b for b in win.findChildren(QToolBar) if b.isVisible()]
+check("只保留一条工具栏", len(bars) == 1, [b.objectName() for b in bars])
+check("新手地图按钮", hasattr(win, "btn_guide"))
+check("重置布局按钮", hasattr(win, "btn_reset"))
+check("面板菜单按钮", win.btn_panels.menu() is not None)
+
+# 6. 面板菜单可以重新打开次要面板
+win._toggle_dock(win.dock_cal, True)
 app.processEvents()
-check("点图标收起面板", win.dock_card.isHidden())
-check("按钮状态同步", not b0.isChecked())
-b0.click()
+check("菜单可打开日历", win.dock_cal.isVisible()
+      and win.dockWidgetArea(win.dock_cal) != app_qt.Qt.NoDockWidgetArea)
+win._toggle_dock(win.dock_cal, False)
 app.processEvents()
-check("再点图标展开面板", win.dock_card.isVisible())
+check("再点可收起日历", not win.dock_cal.isVisible())
 
 # 7. 工作区预设
 win.apply_workspace("quiz")
@@ -78,6 +86,10 @@ check("刷题模式只留刷题相关", "dockQuiz" in vis and "dockVideo" not in
 win.apply_workspace("all")
 app.processEvents()
 check("全部面板恢复", sum(1 for d in win._docks if d.isVisible()) == 19)
+win.apply_workspace("study")
+app.processEvents()
+vis = {d.objectName() for d in win._docks if d.isVisible()}
+check("学习模式回到三栏", vis == DEFAULT_ON, sorted(vis))
 
 # 8. 重置布局
 win.dock_card.hide()
@@ -85,19 +97,12 @@ win.reset_layout()
 app.processEvents()
 check("重置布局恢复", win.dock_card.isVisible())
 
-# 9. 快捷操作栏：图标 + 文字，点一下执行
-tb = win.findChild(QToolBar, "actionToolBar")
-check("快捷操作栏存在", tb is not None)
-texts = [b.text() for b in tb.findChildren(app_qt.QToolButton)] if tb else []
-for t in ("播放 / 暂停", "全屏", "字幕", "记一句", "转写本讲", "模拟考", "今日学习", "复习"):
-    check("快捷按钮 " + t, any(t in x for x in texts), texts)
+# 9. 标签页用短名，避免窄栏截断
+tab_texts = [d.windowTitle() for d in win._docks]
+check("标签用短名", "任务" in tab_texts and "刷题" in tab_texts and "新手地图" in tab_texts)
+check("标题栏保留全名", win.dock_tasks.full_title == "✅ 今日任务")
 
-# 10. 左侧面板条每个按钮都有文字名
-names = [b.text() for b in win._panel_btns]
-check("面板条都有文字", all(names) and len(names) == 19, names)
-check("面板条含关键面板", {"今日学习", "学习台", "刷题中心", "新手地图", "设置"} <= set(names), names)
-
-# 11. 新手地图内容
+# 10. 新手地图内容
 guide_texts = [lb.text() for lb in win.dock_guide.findChildren(app_qt.QLabel)]
 blob = "\n".join(guide_texts)
 check("新手地图有标题", "新手小白地图" in blob)

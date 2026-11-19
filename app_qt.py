@@ -51,7 +51,7 @@ QUIZ_FILE = os.path.join(BASE, "quiz.json")
 HN_FILE = os.path.join(BASE, "quiz_hn.json")
 OCR_FILE = os.path.join(BASE, "资料", "题库", "ocr_questions.json")
 ADVICE_FILE = os.path.join(BASE, "advice.json")
-LAYOUT_VER = 6
+LAYOUT_VER = 7
 
 RANKS = [
     (0, "备考新兵"), (300, "行测学徒"), (700, "刷题工兵"), (1200, "错题猎人"),
@@ -213,19 +213,6 @@ QToolBar QLabel { background: transparent; }
 QToolBar QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px;
     padding: 6px 10px; color: $muted; }
 QToolBar QToolButton:hover { background: $hover; color: $text; border-color: $line; }
-
-QToolBar#actionToolBar { background: $bg2; border-bottom: 1px solid $line;
-    padding: 4px 8px; spacing: 4px; }
-QToolBar#actionToolBar QToolButton { padding: 4px 10px; border-radius: 7px;
-    font-size: 9.5pt; color: $muted; }
-QToolBar#actionToolBar QToolButton:hover { background: $hover; color: $text; border-color: $line; }
-
-QToolBar#PanelBar { background: $tb; border-right: 1px solid $line; padding: 6px 4px; spacing: 3px; }
-QToolBar#PanelBar QPushButton { text-align: left; padding: 2px 6px; border: 1px solid transparent;
-    border-radius: 7px; background: transparent; color: $muted; font-size: 9pt; }
-QToolBar#PanelBar QPushButton:hover { background: $hover; color: $text; border-color: $line; }
-QToolBar#PanelBar QPushButton:checked { background: $chipbg; border-color: $accent; color: $text; }
-QToolBar#PanelBar::separator { background: $line; height: 1px; margin: 5px 6px; }
 
 QDockWidget { color: $text; font-weight: 700; font-size: 10pt; }
 QDockWidget::title { background: $tb; padding: 8px 12px; border-bottom: 1px solid $line;
@@ -1346,20 +1333,6 @@ def dock_btn_icon(kind, color, size=72):
     return QIcon(pm)
 
 
-def emoji_icon(ch, size=18):
-    """把 emoji 画成小图标，放到带文字的按钮前面。"""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.TextAntialiasing)
-    f = QFont("Segoe UI Emoji")
-    f.setPixelSize(max(10, int(size * 0.92)))
-    p.setFont(f)
-    p.drawText(pm.rect(), Qt.AlignCenter, ch)
-    p.end()
-    return QIcon(pm)
-
-
 class DockTitleBar(QWidget):
     """自绘面板标题栏：标题 + 「浮出/吸附」+「关闭」两个 26px 按钮。
 
@@ -1599,12 +1572,12 @@ class MainWindow(QMainWindow):
 
         self.setDockNestingEnabled(True)
         self.setAnimated(True)
+        # 停靠标签固定在顶部（Qt 在部分环境下默认会放到面板底部，显得乱）
+        self.setTabPosition(Qt.AllDockWidgetAreas, QTabWidget.North)
 
         self._build_toolbar()
-        self._build_action_bar()
         self._build_docks()
         self._default_layout()
-        self._build_panel_bar()
         self._default_state = self.saveState()
         self._restore_state()
         self.apply_theme(self.store.colors["name"], save=False)
@@ -1688,6 +1661,18 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
 
+        self.btn_guide = QToolButton()
+        self.btn_guide.setText("🗺️ 新手地图")
+        self.btn_guide.setToolTip("学习顺序、每天怎么学")
+        self.btn_guide.clicked.connect(lambda: self._raise_dock(self.dock_guide))
+        tb.addWidget(self.btn_guide)
+
+        self.btn_reset = QToolButton()
+        self.btn_reset.setText("↩︎ 重置布局")
+        self.btn_reset.setToolTip("恢复默认的三栏布局")
+        self.btn_reset.clicked.connect(self.reset_layout)
+        tb.addWidget(self.btn_reset)
+
         self.btn_theme = QToolButton()
         self.btn_theme.setText("☀️ 浅色")
         self.btn_theme.clicked.connect(self.toggle_theme)
@@ -1697,37 +1682,6 @@ class MainWindow(QMainWindow):
         self.btn_panels.setText("🧩 面板")
         self.btn_panels.setPopupMode(QToolButton.InstantPopup)
         tb.addWidget(self.btn_panels)
-
-    # ---------- 快捷操作栏（图标 + 文字，点一下就执行） ----------
-    def _build_action_bar(self):
-        bar = QToolBar("快捷操作", self)
-        bar.setObjectName("actionToolBar")
-        bar.setMovable(False)
-        bar.setFloatable(False)
-        bar.setAllowedAreas(Qt.TopToolBarArea)
-        bar.setMinimumHeight(40)
-        self.addToolBarBreak(Qt.TopToolBarArea)
-        self.addToolBar(Qt.TopToolBarArea, bar)
-        for emoji, label, tip, slot in (
-                ("🗺️", "新手地图", "先看这个：学习顺序优先级和每天怎么学", lambda: self._raise_dock(self.dock_guide)),
-                ("▶", "播放 / 暂停", "播放或暂停当前视频", lambda: self.video.toggle()),
-                ("⛶", "全屏", "全屏播放，按 Esc 或双击画面退出", lambda: self.video.toggle_fullscreen()),
-                ("💬", "字幕", "打开 / 关闭视频里的字幕", self._toggle_subtitle_top),
-                ("✍️", "记一句", "把当前这句字幕记进笔记", self.note_current_seg),
-                ("🎙", "转写本讲", "语音识别生成这一讲的字幕", self.transcribe_current),
-                ("🧪", "模拟考", "全真模拟考 / 混版组卷 / 打印", lambda: self._raise_dock(self.dock_exam)),
-                ("🎯", "今日学习", "打开今天安排的这一讲", self.start_today),
-                ("🧠", "复习", "开始艾宾浩斯复习", self.start_review)):
-            b = QToolButton()
-            b.setText(f"{emoji} {label}")
-            b.setToolTip(tip)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
-            b.clicked.connect(lambda _=False, s=slot: s())
-            bar.addWidget(b)
-        sp = QWidget()
-        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        bar.addWidget(sp)
 
     def _build_panels_menu(self):
         m = QMenu(self)
@@ -1749,48 +1703,6 @@ class MainWindow(QMainWindow):
         m.addAction(act)
         self.btn_panels.setMenu(m)
 
-    # ---------- 面板切换条（PS 左侧工具条式，带文字） ----------
-    def _build_panel_bar(self):
-        bar = QToolBar("面板切换", self)
-        bar.setObjectName("PanelBar")
-        bar.setOrientation(Qt.Vertical)
-        bar.setMovable(False)
-        bar.setFloatable(False)
-        bar.setFixedWidth(104)
-        self.addToolBar(Qt.LeftToolBarArea, bar)
-        self._panel_btns = []
-        sep_after = {3, 7, 13}   # 左列 / 中列 / 右列 之后各断一次
-        for i, d in enumerate(self._docks):
-            title = getattr(d, "full_title", d.windowTitle())
-            parts = title.split(" ", 1)
-            emoji = parts[0]
-            name = parts[1] if len(parts) > 1 else title
-            b = QPushButton(name)
-            b.setIcon(emoji_icon(emoji))
-            b.setIconSize(QSize(18, 18))
-            b.setProperty("class", "panel")
-            b.setCheckable(True)
-            b.setChecked(not d.isHidden())
-            b.setFixedHeight(32)
-            b.setToolTip(f"{name}（点击显示 / 收起）")
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
-            b.clicked.connect(lambda checked=False, dd=d: self._toggle_dock(dd, checked))
-            d.visibilityChanged.connect(lambda vis, bb=b: bb.setChecked(vis))
-            bar.addWidget(b)
-            self._panel_btns.append(b)
-            if i in sep_after:
-                bar.addSeparator()
-        bar.addSeparator()
-        b = QPushButton("⟲ 重置布局")
-        b.setProperty("class", "panel")
-        b.setFixedHeight(32)
-        b.setToolTip("恢复默认的面板排布")
-        b.setCursor(Qt.PointingHandCursor)
-        b.setFocusPolicy(Qt.NoFocus)
-        b.clicked.connect(self.reset_layout)
-        bar.addWidget(b)
-
     def _toggle_dock(self, d, show=True):
         if show:
             d.show()
@@ -1800,10 +1712,6 @@ class MainWindow(QMainWindow):
         # 面板在标签组里但被别的页盖住：先切到这里，而不是直接收起
         if d.isVisible() and w is not None and not w.isVisible():
             d.raise_()
-            try:
-                self._panel_btns[self._docks.index(d)].setChecked(True)
-            except Exception:
-                pass
             return
         d.hide()
 
@@ -1814,10 +1722,10 @@ class MainWindow(QMainWindow):
     def apply_workspace(self, name):
         groups = {
             "study": [self.dock_card, self.dock_tasks, self.dock_imports, self.dock_review,
-                      self.dock_video, self.dock_trans, self.dock_notes, self.dock_points],
-            "quiz": [self.dock_quiz, self.dock_real, self.dock_exam, self.dock_levels,
-                     self.dock_courses, self.dock_noteslib, self.dock_card, self.dock_tasks,
-                     self.dock_prog],
+                      self.dock_guide, self.dock_video, self.dock_trans, self.dock_notes,
+                      self.dock_points, self.dock_quiz, self.dock_real, self.dock_exam],
+            "quiz": [self.dock_quiz, self.dock_real, self.dock_exam, self.dock_noteslib,
+                     self.dock_card, self.dock_tasks, self.dock_prog],
             "review": [self.dock_notes, self.dock_points, self.dock_trans,
                        self.dock_noteslib, self.dock_cal, self.dock_prog,
                        self.dock_route, self.dock_card],
@@ -2649,9 +2557,9 @@ class MainWindow(QMainWindow):
         self.splitDockWidget(self.dock_video, self.dock_quiz, Qt.Horizontal)
         self.splitDockWidget(self.dock_card, self.dock_tasks, Qt.Vertical)
         self.splitDockWidget(self.dock_video, self.dock_trans, Qt.Vertical)
-        self.splitDockWidget(self.dock_quiz, self.dock_levels, Qt.Vertical)
+        self.splitDockWidget(self.dock_quiz, self.dock_real, Qt.Vertical)
 
-        # ── 左列：今日学习 上 / 任务·导入·复习 下 ───────────
+        # ── 左列：今日学习 上 / 任务·导入·复习·新手地图 下 ──
         self.tabifyDockWidget(self.dock_tasks, self.dock_imports)
         self.tabifyDockWidget(self.dock_tasks, self.dock_review)
         self.tabifyDockWidget(self.dock_tasks, self.dock_guide)
@@ -2662,29 +2570,34 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.dock_trans, self.dock_points)
         self.dock_trans.raise_()
 
-        # ── 右列：刷题·真题·模拟考 上 / 闯关·课程·笔记库 下 ──
-        self.tabifyDockWidget(self.dock_quiz, self.dock_real)
-        self.tabifyDockWidget(self.dock_quiz, self.dock_exam)
-        self.tabifyDockWidget(self.dock_levels, self.dock_courses)
-        self.tabifyDockWidget(self.dock_levels, self.dock_noteslib)
-        self.dock_quiz.raise_()
+        # ── 右列：刷题中心 上 / 真题·模拟考 下 ─────────────
+        self.tabifyDockWidget(self.dock_real, self.dock_exam)
+        self.tabifyDockWidget(self.dock_real, self.dock_levels)
+        self.tabifyDockWidget(self.dock_real, self.dock_courses)
+        self.tabifyDockWidget(self.dock_real, self.dock_noteslib)
+        self.dock_real.raise_()
 
-        # ── 底栏：日历/战绩/顺序/设置 一组标签，横跨整窗 ────
-        self.setCorner(Qt.BottomLeftCorner, Qt.BottomDockWidgetArea)
-        self.setCorner(Qt.BottomRightCorner, Qt.BottomDockWidgetArea)
+        # ── 底栏（默认收起）：日历/战绩/顺序/设置 ──────────
         self.addDockWidget(Qt.BottomDockWidgetArea, self.dock_cal)
         self.tabifyDockWidget(self.dock_cal, self.dock_prog)
         self.tabifyDockWidget(self.dock_cal, self.dock_route)
         self.tabifyDockWidget(self.dock_cal, self.dock_settings)
         self.dock_cal.raise_()
 
+        # 其余面板默认收起，从「🧩 面板」里随时打开，主界面只留三栏
+        self._secondary_docks = [self.dock_levels, self.dock_courses, self.dock_noteslib,
+                                 self.dock_cal, self.dock_prog, self.dock_route,
+                                 self.dock_settings]
         for d in self._docks:
             d.show()
+        for d in self._secondary_docks:
+            d.hide()
+
         self.resizeDocks([self.dock_card, self.dock_video, self.dock_quiz],
-                         [330, 770, 380], Qt.Horizontal)
-        self.resizeDocks([self.dock_card, self.dock_tasks], [560, 300], Qt.Vertical)
-        self.resizeDocks([self.dock_video, self.dock_trans], [620, 300], Qt.Vertical)
-        self.resizeDocks([self.dock_quiz, self.dock_levels], [380, 380], Qt.Vertical)
+                         [330, 780, 380], Qt.Horizontal)
+        self.resizeDocks([self.dock_card, self.dock_tasks], [560, 340], Qt.Vertical)
+        self.resizeDocks([self.dock_video, self.dock_trans], [600, 340], Qt.Vertical)
+        self.resizeDocks([self.dock_quiz, self.dock_real], [360, 400], Qt.Vertical)
         # 标签多了不要挤成省略号，改成可滚动
         for tbar in self.findChildren(QTabBar):
             tbar.setUsesScrollButtons(True)
